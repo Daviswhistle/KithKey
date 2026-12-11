@@ -1,0 +1,16 @@
+{
+  "accountAssociation": {
+    "header": "REPLACE_WITH_SIGNED_FARCASTER_HEADER",
+    "payload": "REPLACE_WITH_SIGNED_FARCASTER_PAYLOAD",
+    "signature": "REPLACE_WITH_SIGNED_FARCASTER_SIGNATURE"
+  },
+  "frame": {
+    "version": "1",
+    "name": "KithKey",
+    "iconUrl": "https://kithkey.example/icon.png",
+    "homeUrl": "https://kithkey.example",
+    "splashBackgroundColor": "#F8F9FA",
+    "subtitle": "Non-custodial digital asset continuity",
+    "description": "Keep assets in your wallet with a 7-day challenge safety net on Base."
+  }
+}

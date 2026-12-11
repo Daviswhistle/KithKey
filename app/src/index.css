@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #F8F9FA;
+  --surface: #FFFFFF;
+  --ink: #0F172A;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+  background-color: var(--bg);
+  color: var(--ink);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}

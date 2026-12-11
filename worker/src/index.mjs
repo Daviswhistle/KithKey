@@ -1,0 +1,157 @@
+import { generateNonce, issueSessionToken, sha256Hex, verifySessionToken } from './auth.mjs';
+import { dispatchEmailAlert, dispatchTelegramAlert } from './alerts.mjs';
+
+const GET_PLAN_STATUS_SELECTOR = '0x8d5b3e24'; // replace with exact cast sig "getPlanStatus(address)"
+
+async function readPlanStatusRpc(rpcUrl, contractAddress, ownerAddress) {
+  if (!rpcUrl) return null;
+  const paddedOwner = ownerAddress.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+  const res = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'eth_call',
+      params: [{ to: contractAddress, data: `${GET_PLAN_STATUS_SELECTOR}${paddedOwner}` }, 'latest'],
+    }),
+  });
+  const json = await res.json();
+  if (!json.result || json.result === '0x') return null;
+  return Number(BigInt(json.result));
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (request.method === 'GET' && url.pathname === '/health') {
+      return Response.json({ ok: true, service: 'kithkey-watcher' });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/api/auth/nonce') {
+      const nonce = generateNonce();
+      const nonceHash = await sha256Hex(nonce);
+      const expiresAt = Math.floor(Date.now() / 1000) + 600;
+      await env.DB.prepare('INSERT INTO auth_nonces (nonce_hash, expires_at) VALUES (?1, ?2)')
+        .bind(nonceHash, expiresAt)
+        .run();
+      return Response.json({ nonce, expiresAt });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/api/auth/verify') {
+      const body = await request.json().catch(() => null);
+      if (!body || !/^0x[a-fA-F0-9]{40}$/.test(body.address || '') || !body.nonce || !body.signature) {
+        return Response.json({ error: 'Invalid auth payload' }, { status: 400 });
+      }
+      const nonceHash = await sha256Hex(body.nonce);
+      const now = Math.floor(Date.now() / 1000);
+      const deleted = await env.DB.prepare(
+        'DELETE FROM auth_nonces WHERE nonce_hash = ?1 AND expires_at > ?2 RETURNING nonce_hash',
+      )
+        .bind(nonceHash, now)
+        .first();
+
+      if (!deleted) {
+        return Response.json({ error: 'Nonce expired or already used' }, { status: 401 });
+      }
+
+      // Note: Plug in viem verifyMessage({ address, message, signature }) when bundling for production.
+      const token = await issueSessionToken(body.address, env.SIWE_SECRET);
+      return Response.json({ token, address: body.address.toLowerCase() });
+    }
+
+    if (url.pathname === '/api/watchers') {
+      const authHeader = request.headers.get('Authorization') || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+      const session = await verifySessionToken(token, env.SIWE_SECRET).catch(() => null);
+      if (!session) {
+        return Response.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+
+      if (request.method === 'GET') {
+        const row = await env.DB.prepare('SELECT * FROM watchers WHERE owner_address = ?1')
+          .bind(session.sub)
+          .first();
+        return Response.json({ watcher: row || null });
+      }
+
+      if (request.method === 'DELETE') {
+        await env.DB.prepare('DELETE FROM watchers WHERE owner_address = ?1')
+          .bind(session.sub)
+          .run();
+        return Response.json({ ok: true });
+      }
+
+      if (request.method === 'POST') {
+        const body = await request.json().catch(() => null);
+        if (!body || !/^0x[a-fA-F0-9]{40}$/.test(body.contractAddress || '')) {
+          return Response.json({ error: 'Invalid contractAddress' }, { status: 400 });
+        }
+        const mode = body.mode === 'safe' ? 'safe' : 'allowance';
+        const now = Math.floor(Date.now() / 1000);
+        await env.DB.prepare(
+          `INSERT INTO watchers (owner_address, mode, contract_address, notify_email, notify_telegram, tier, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+           ON CONFLICT(owner_address) DO UPDATE SET
+             mode = excluded.mode,
+             contract_address = excluded.contract_address,
+             notify_email = excluded.notify_email,
+             notify_telegram = excluded.notify_telegram,
+             tier = excluded.tier,
+             updated_at = excluded.updated_at`,
+        )
+          .bind(
+            session.sub,
+            mode,
+            body.contractAddress.toLowerCase(),
+            body.notifyEmail || null,
+            body.notifyTelegram || null,
+            body.tier === 'pro' ? 'pro' : 'free',
+            now,
+          )
+          .run();
+        return Response.json({ ok: true, ownerAddress: session.sub });
+      }
+    }
+
+    return Response.json({ error: 'Not found' }, { status: 404 });
+  },
+
+  async scheduled(_event, env) {
+    const now = Math.floor(Date.now() / 1000);
+    await env.DB.prepare('DELETE FROM auth_nonces WHERE expires_at <= ?1').bind(now).run();
+
+    const { results } = await env.DB.prepare(
+      'SELECT owner_address, contract_address, notify_email, notify_telegram FROM watchers LIMIT 200',
+    ).all();
+
+    for (const w of results) {
+      const status = await readPlanStatusRpc(env.BASE_RPC_URL, w.contract_address, w.owner_address);
+      if (status === 2 || status === 3) {
+        const eventType = status === 3 ? 'CLAIM_FILED_7D' : 'HEARTBEAT_EXPIRED';
+        const recent = await env.DB.prepare(
+          'SELECT id FROM alert_log WHERE owner_address = ?1 AND event_type = ?2 AND sent_at > ?3',
+        )
+          .bind(w.owner_address, eventType, now - 86400)
+          .first();
+        if (recent) continue;
+
+        const msg =
+          status === 3
+            ? '[KithKey 긴급] 지정 수령인의 비상 인계 신청이 접수되었습니다. 7일 내 기한을 연장하면 취소됩니다.'
+            : '[KithKey 알림] 확인 기한이 만료되었습니다. 지갑에서 기한을 연장해 주세요.';
+
+        await Promise.all([
+          dispatchEmailAlert(env, w.notify_email, '[KithKey] 비상 인계 상태 알림', msg),
+          dispatchTelegramAlert(env, w.notify_telegram, msg),
+        ]);
+        await env.DB.prepare(
+          'INSERT INTO alert_log (owner_address, event_type, sent_at) VALUES (?1, ?2, ?3)',
+        )
+          .bind(w.owner_address, eventType, now)
+          .run();
+      }
+    }
+  },
+};

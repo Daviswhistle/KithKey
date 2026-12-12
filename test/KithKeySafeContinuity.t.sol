@@ -74,4 +74,11 @@ contract KithKeySafeContinuityTest is Test {
         vm.prank(newRecipient);
         module.fileClaim();
     }
+
+    function test_SupportsSafeGuardInterfaces() public view {
+        assertTrue(module.supportsInterface(0x01ffc9a7));
+        assertTrue(module.supportsInterface(0xe6d7a83a));
+        assertTrue(module.supportsInterface(0x945b8148));
+        assertFalse(module.supportsInterface(0xffffffff));
+    }
 }

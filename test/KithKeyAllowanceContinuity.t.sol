@@ -6,6 +6,7 @@ import {KithKeyAllowanceContinuity} from "../contracts/allowance/KithKeyAllowanc
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {MockERC20NoReturn} from "./mocks/MockERC20NoReturn.sol";
 import {MockERC20Reentrant} from "./mocks/MockERC20Reentrant.sol";
+import {MockERC20Failing} from "./mocks/MockERC20Failing.sol";
 
 contract KithKeyAllowanceContinuityTest is Test {
     KithKeyAllowanceContinuity internal continuity;
@@ -174,5 +175,28 @@ contract KithKeyAllowanceContinuityTest is Test {
         vm.expectRevert(KithKeyAllowanceContinuity.InvalidTokens.selector);
         vm.prank(owner);
         continuity.configurePlan(recipient, 30 days, tooMany);
+    }
+
+    function test_SingleFailingTokenDoesNotBlockHealthyTokens() public {
+        MockERC20Failing blocked = new MockERC20Failing();
+        blocked.mint(owner, 1_000e6);
+        vm.startPrank(owner);
+        blocked.approve(address(continuity), 1_000e6);
+        address[] memory toks = new address[](2);
+        toks[0] = address(blocked);
+        toks[1] = address(usdc);
+        continuity.configurePlan(recipient, 14 days, toks);
+        vm.stopPrank();
+
+        vm.warp(block.timestamp + 14 days);
+        vm.prank(recipient);
+        continuity.fileClaim(owner);
+
+        vm.warp(block.timestamp + 7 days);
+        continuity.executeHandover(owner);
+
+        // Healthy USDC still transfers even though blocked token reverted
+        assertEq(usdc.balanceOf(recipient), 10_000e6);
+        assertEq(blocked.balanceOf(owner), 1_000e6);
     }
 }

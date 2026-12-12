@@ -71,3 +71,13 @@ export async function verifySessionToken(token, secret) {
   if (Math.floor(Date.now() / 1000) >= payload.exp) return null;
   return payload;
 }
+
+export async function rateLimitKeyHash(ip, secret, minuteBucket) {
+  return sha256Hex(`${secret || 'local'}:${ip || 'unknown'}:${minuteBucket}`);
+}
+
+export function isOriginAllowed(requestOrigin, allowedOrigin) {
+  if (!allowedOrigin || allowedOrigin === '*') return true;
+  if (!requestOrigin) return false;
+  return requestOrigin.replace(/\/$/, '') === allowedOrigin.replace(/\/$/, '');
+}

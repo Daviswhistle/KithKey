@@ -19,6 +19,11 @@ contract MockSafe is ISafeMinimal {
     }
 
     function setGuard(address g) external {
+        if (g != address(0)) {
+            (bool ok, bytes memory data) =
+                g.staticcall(abi.encodeWithSignature("supportsInterface(bytes4)", bytes4(0xe6d7a83a)));
+            require(ok && data.length >= 32 && abi.decode(data, (bool)), "INVALID_GUARD_INTERFACE");
+        }
         guard = g;
     }
 

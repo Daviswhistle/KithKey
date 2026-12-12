@@ -176,6 +176,13 @@ contract KithKeySafeContinuity {
         emit SafeHandoverExecuted(targetRecipient, msg.sender);
     }
 
+    /// @notice ERC-165 interface support required by Safe v1.3 and v1.4 GuardManager.setGuard().
+    function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
+        return interfaceId == 0x01ffc9a7 // IERC165
+            || interfaceId == 0xe6d7a83a // Safe v1.3 Guard
+            || interfaceId == 0x945b8148; // Safe v1.4 TransactionGuard
+    }
+
     function _recordActivity() internal {
         bool hadClaim = claimFiledAt != 0;
         lastActivity = uint64(block.timestamp);

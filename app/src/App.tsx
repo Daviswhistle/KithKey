@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
   useAccount,
+  useChainId,
   useConnect,
   useDisconnect,
   useReadContract,
   useSignMessage,
+  useSwitchChain,
   useWriteContract,
 } from 'wagmi';
 import { isAddress, maxUint256 } from 'viem';
@@ -25,6 +27,7 @@ type Mode = 'allowance' | 'safe';
 type Lang = 'ko' | 'en';
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000' as `0x${string}`;
+const TARGET_CHAIN_ID = Number(import.meta.env.VITE_CHAIN_ID || 8453);
 const CONTRACT_ADDRESS = (import.meta.env.VITE_ALLOWANCE_CONTRACT || ZERO_ADDRESS) as `0x${string}`;
 const WORKER_URL = (import.meta.env.VITE_WORKER_URL || '').replace(/\/$/, '');
 
@@ -47,8 +50,65 @@ function formatDays(seconds: bigint): string {
   return `${days}`;
 }
 
+function TokenAllowanceRow({
+  token,
+  owner,
+  spender,
+  checked,
+  contractConfigured,
+  onToggle,
+  onApprove,
+}: {
+  token: { symbol: string; name: string; address: `0x${string}` };
+  owner?: `0x${string}`;
+  spender: `0x${string}`;
+  checked: boolean;
+  contractConfigured: boolean;
+  onToggle: () => void;
+  onApprove: () => void;
+}) {
+  const { data: currentAllowance } = useReadContract({
+    address: token.address,
+    abi: ERC20_ABI,
+    functionName: 'allowance',
+    args: owner ? [owner, spender] : undefined,
+    query: { enabled: Boolean(owner && contractConfigured && checked) },
+  });
+
+  const isApproved = typeof currentAllowance === 'bigint' && currentAllowance > 0n;
+
+  return (
+    <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 gap-3">
+      <label className="flex items-center gap-2.5 cursor-pointer flex-1">
+        <input type="checkbox" checked={checked} onChange={onToggle} />
+        <span className="text-sm font-semibold">{token.symbol}</span>
+        <span className="text-xs text-slate-500">{token.name}</span>
+      </label>
+      {checked && (
+        <div className="flex items-center gap-2">
+          {isApproved ? (
+            <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+              승인 완료
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onApprove}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200"
+            >
+              승인 필요 (Approve)
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const { address, isConnected } = useAccount();
+  const chainId = useChainId();
+  const { switchChain } = useSwitchChain();
   const { connect, connectors } = useConnect();
   const { disconnect } = useDisconnect();
   const { writeContract, isPending } = useWriteContract();
@@ -342,6 +402,19 @@ export default function App() {
           </span>
         </div>
 
+        {isConnected && chainId !== TARGET_CHAIN_ID && (
+          <div className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3 text-xs text-amber-900">
+            <span>현재 지갑이 대상 Base 네트워크(Chain ID {TARGET_CHAIN_ID})가 아닙니다.</span>
+            <button
+              type="button"
+              onClick={() => switchChain({ chainId: TARGET_CHAIN_ID })}
+              className="px-3 py-1.5 rounded-lg bg-amber-900 text-white font-semibold shrink-0"
+            >
+              Base로 전환
+            </button>
+          </div>
+        )}
+
         {notice && (
           <div className="px-4 py-3 rounded-xl bg-slate-900 text-white text-xs font-medium">
             {notice}
@@ -447,34 +520,21 @@ export default function App() {
               {mode === 'allowance' && (
                 <div className="space-y-2">
                   <div className="text-xs font-semibold text-slate-700">1. 대상 자산 선택 및 권한 승인 (지갑 잔액 유지)</div>
-                  {BASE_TOKENS.map((t) => {
-                    const checked = selectedTokens.includes(t.address);
-                    return (
-                      <div
-                        key={t.address}
-                        className="flex items-center justify-between p-3 rounded-xl border border-slate-200 gap-3"
-                      >
-                        <label className="flex items-center gap-2.5 cursor-pointer flex-1">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleToken(t.address)}
-                          />
-                          <span className="text-sm font-semibold">{t.symbol}</span>
-                          <span className="text-xs text-slate-500">{t.name}</span>
-                        </label>
-                        {checked && (
-                          <button
-                            type="button"
-                            onClick={() => handleApproveToken(t.address, t.symbol)}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200"
-                          >
-                            권한 승인 (Approve)
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
+                  <p className="text-xs text-slate-500">
+                    네이티브 ETH는 ERC-20 권한 위임이 불가능하므로 WETH로 보관하거나 Safe 멀티시그 모드를 사용해 주세요.
+                  </p>
+                  {BASE_TOKENS.map((t) => (
+                    <TokenAllowanceRow
+                      key={t.address}
+                      token={t}
+                      owner={address}
+                      spender={CONTRACT_ADDRESS}
+                      checked={selectedTokens.includes(t.address)}
+                      contractConfigured={contractConfigured}
+                      onToggle={() => toggleToken(t.address)}
+                      onApprove={() => handleApproveToken(t.address, t.symbol)}
+                    />
+                  ))}
                 </div>
               )}
 

@@ -45,6 +45,12 @@ contract KithKeyAllowanceContinuity {
     event CheckedIn(address indexed owner, uint64 newLastCheckIn, bool claimCancelled);
     event PlanCancelled(address indexed owner);
     event ClaimFiled(address indexed owner, address indexed recipient, uint64 executableAt);
+    event TokenHandoverSucceeded(
+        address indexed owner, address indexed recipient, address indexed token, uint256 amount
+    );
+    event TokenHandoverFailed(
+        address indexed owner, address indexed recipient, address indexed token, uint256 amount
+    );
     event HandoverExecuted(
         address indexed owner,
         address indexed recipient,
@@ -177,9 +183,13 @@ contract KithKeyAllowanceContinuity {
             uint256 amount = bal < allowed ? bal : allowed;
             if (amount == 0) continue;
 
-            token.safeTransferFrom(owner, recipient, amount);
-            unchecked {
-                ++transferredCount;
+            if (token.trySafeTransferFrom(owner, recipient, amount)) {
+                emit TokenHandoverSucceeded(owner, recipient, token, amount);
+                unchecked {
+                    ++transferredCount;
+                }
+            } else {
+                emit TokenHandoverFailed(owner, recipient, token, amount);
             }
         }
 

@@ -7,7 +7,7 @@ import {ISafeMinimal} from "./interfaces/ISafeMinimal.sol";
 /// @notice Immutable Safe Guard + Module for non-custodial Safe ownership handover.
 ///         Every direct Safe transaction automatically refreshes the owner's activity timer.
 ///         After prolonged inactivity + designated recipient claim + 7-day challenge window,
-///         Safe ownership transfers cleanly to the designated recipient and the module disables itself.
+///         Safe ownership transfers to the recipient and the module disables itself.
 contract KithKeySafeContinuity {
     uint64 public constant CHALLENGE_PERIOD = 7 days;
     uint64 public constant MIN_INTERVAL = 1 days;
@@ -121,7 +121,7 @@ contract KithKeySafeContinuity {
         emit ClaimFiled(recipient, claimFiledAt + CHALLENGE_PERIOD);
     }
 
-    /// @notice Transfer Safe ownership to the designated recipient after the 7-day challenge window.
+    /// @notice Transfer Safe ownership to the recipient after the 7-day challenge window.
     function executeHandover() external {
         if (!active) revert PlanNotActive();
         if (claimFiledAt == 0) revert ClaimNotFiled();
@@ -135,9 +135,14 @@ contract KithKeySafeContinuity {
 
         ISafeMinimal safeContract = ISafeMinimal(safe);
         if (!safeContract.isOwner(targetRecipient)) {
-            bytes memory addData =
-                abi.encodeWithSignature("addOwnerWithThreshold(address,uint256)", targetRecipient, 1);
-            if (!safeContract.execTransactionFromModule(safe, 0, addData, ISafeMinimal.Operation.Call)) {
+            bytes memory addData = abi.encodeWithSignature(
+                "addOwnerWithThreshold(address,uint256)", targetRecipient, 1
+            );
+            if (
+                !safeContract.execTransactionFromModule(
+                    safe, 0, addData, ISafeMinimal.Operation.Call
+                )
+            ) {
                 revert SafeModuleCallFailed();
             }
         }

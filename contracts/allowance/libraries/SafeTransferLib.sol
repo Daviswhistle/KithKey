@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 /// @title SafeTransferLib
-/// @notice Safe ERC-20 transferFrom helper supporting non-standard tokens (e.g. missing bool return).
+/// @notice Safe ERC-20 transferFrom helper supporting non-standard tokens.
 library SafeTransferLib {
     error TransferFromFailed();
 

@@ -1,7 +1,8 @@
+import { verifyMessage } from 'viem';
 import { generateNonce, issueSessionToken, sha256Hex, verifySessionToken } from './auth.mjs';
 import { dispatchEmailAlert, dispatchTelegramAlert } from './alerts.mjs';
 
-const GET_PLAN_STATUS_SELECTOR = '0x8d5b3e24'; // replace with exact cast sig "getPlanStatus(address)"
+const GET_PLAN_STATUS_SELECTOR = '0xd83adc35'; // keccak256('getPlanStatus(address)')[0..4]
 
 async function readPlanStatusRpc(rpcUrl, contractAddress, ownerAddress) {
   if (!rpcUrl) return null;
@@ -56,7 +57,14 @@ export default {
         return Response.json({ error: 'Nonce expired or already used' }, { status: 401 });
       }
 
-      // Note: Plug in viem verifyMessage({ address, message, signature }) when bundling for production.
+      const validSig = await verifyMessage({
+        address: body.address,
+        message: body.message,
+        signature: body.signature,
+      }).catch(() => false);
+      if (!validSig || !String(body.message || '').includes(body.nonce)) {
+        return Response.json({ error: 'Invalid wallet signature' }, { status: 401 });
+      }
       const token = await issueSessionToken(body.address, env.SIWE_SECRET);
       return Response.json({ token, address: body.address.toLowerCase() });
     }

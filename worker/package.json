@@ -10,5 +10,8 @@
   },
   "devDependencies": {
     "wrangler": "^3.90.0"
+  },
+  "dependencies": {
+    "viem": "^2.21.0"
   }
 }

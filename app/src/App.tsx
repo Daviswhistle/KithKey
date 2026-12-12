@@ -435,6 +435,15 @@ export default function App() {
                 </button>
               </div>
 
+              {mode === 'safe' && (
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs text-slate-600">
+                  <div className="font-semibold text-slate-900">Safe 멀티시그 연결 순서</div>
+                  <p>1. <code className="font-mono">script/DeploySafeModule.s.sol</code>로 내 Safe 전용 모듈을 배포합니다.</p>
+                  <p>2. Safe 트랜잭션으로 <code className="font-mono">enableModule(module)</code>과 <code className="font-mono">setGuard(module)</code>를 승인합니다.</p>
+                  <p>3. 이후 평소 Safe 서명만으로 활동 타이머가 자동 갱신됩니다.</p>
+                </div>
+              )}
+
               {mode === 'allowance' && (
                 <div className="space-y-2">
                   <div className="text-xs font-semibold text-slate-700">1. 대상 자산 선택 및 권한 승인 (지갑 잔액 유지)</div>
@@ -603,6 +612,13 @@ export default function App() {
           </section>
         )}
       </main>
+      <footer className="max-w-3xl w-full mx-auto px-4 py-6 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-400">
+        <span>KithKey · Non-custodial Continuity on Base &amp; Safe</span>
+        <div className="flex items-center gap-4">
+          <a href="/terms.html" className="hover:text-slate-700">이용약관</a>
+          <a href="/privacy.html" className="hover:text-slate-700">개인정보처리방침</a>
+        </div>
+      </footer>
     </div>
   );
 }

@@ -22,12 +22,27 @@ async function readPlanStatusRpc(rpcUrl, contractAddress, ownerAddress) {
   return Number(BigInt(json.result));
 }
 
+function corsHeaders(env) {
+  return {
+    'Access-Control-Allow-Origin': env?.ALLOWED_ORIGIN || '*',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  };
+}
+
+function jsonResponse(data, env, status = 200) {
+  return jsonResponse(data, { status, headers: corsHeaders(env) });
+}
+
 export default {
   async fetch(request, env) {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: corsHeaders(env) });
+    }
     const url = new URL(request.url);
 
     if (request.method === 'GET' && url.pathname === '/health') {
-      return Response.json({ ok: true, service: 'kithkey-watcher' });
+      return jsonResponse({ ok: true, service: 'kithkey-watcher' }, env);
     }
 
     if (request.method === 'GET' && url.pathname === '/api/auth/nonce') {
@@ -37,13 +52,13 @@ export default {
       await env.DB.prepare('INSERT INTO auth_nonces (nonce_hash, expires_at) VALUES (?1, ?2)')
         .bind(nonceHash, expiresAt)
         .run();
-      return Response.json({ nonce, expiresAt });
+      return jsonResponse({ nonce, expiresAt }, env);
     }
 
     if (request.method === 'POST' && url.pathname === '/api/auth/verify') {
       const body = await request.json().catch(() => null);
       if (!body || !/^0x[a-fA-F0-9]{40}$/.test(body.address || '') || !body.nonce || !body.signature) {
-        return Response.json({ error: 'Invalid auth payload' }, { status: 400 });
+        return jsonResponse({ error: 'Invalid auth payload' }, env, 400);
       }
       const nonceHash = await sha256Hex(body.nonce);
       const now = Math.floor(Date.now() / 1000);
@@ -54,7 +69,7 @@ export default {
         .first();
 
       if (!deleted) {
-        return Response.json({ error: 'Nonce expired or already used' }, { status: 401 });
+        return jsonResponse({ error: 'Nonce expired or already used' }, env, 401);
       }
 
       const validSig = await verifyMessage({
@@ -63,10 +78,10 @@ export default {
         signature: body.signature,
       }).catch(() => false);
       if (!validSig || !String(body.message || '').includes(body.nonce)) {
-        return Response.json({ error: 'Invalid wallet signature' }, { status: 401 });
+        return jsonResponse({ error: 'Invalid wallet signature' }, env, 401);
       }
       const token = await issueSessionToken(body.address, env.SIWE_SECRET);
-      return Response.json({ token, address: body.address.toLowerCase() });
+      return jsonResponse({ token, address: body.address.toLowerCase() }, env);
     }
 
     if (url.pathname === '/api/watchers') {
@@ -74,27 +89,27 @@ export default {
       const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
       const session = await verifySessionToken(token, env.SIWE_SECRET).catch(() => null);
       if (!session) {
-        return Response.json({ error: 'Unauthorized' }, { status: 401 });
+        return jsonResponse({ error: 'Unauthorized' }, env, 401);
       }
 
       if (request.method === 'GET') {
         const row = await env.DB.prepare('SELECT * FROM watchers WHERE owner_address = ?1')
           .bind(session.sub)
           .first();
-        return Response.json({ watcher: row || null });
+        return jsonResponse({ watcher: row || null }, env);
       }
 
       if (request.method === 'DELETE') {
         await env.DB.prepare('DELETE FROM watchers WHERE owner_address = ?1')
           .bind(session.sub)
           .run();
-        return Response.json({ ok: true });
+        return jsonResponse({ ok: true }, env);
       }
 
       if (request.method === 'POST') {
         const body = await request.json().catch(() => null);
         if (!body || !/^0x[a-fA-F0-9]{40}$/.test(body.contractAddress || '')) {
-          return Response.json({ error: 'Invalid contractAddress' }, { status: 400 });
+          return jsonResponse({ error: 'Invalid contractAddress' }, env, 400);
         }
         const mode = body.mode === 'safe' ? 'safe' : 'allowance';
         const now = Math.floor(Date.now() / 1000);
@@ -119,11 +134,11 @@ export default {
             now,
           )
           .run();
-        return Response.json({ ok: true, ownerAddress: session.sub });
+        return jsonResponse({ ok: true, ownerAddress: session.sub }, env);
       }
     }
 
-    return Response.json({ error: 'Not found' }, { status: 404 });
+    return jsonResponse({ error: 'Not found' }, env, 404);
   },
 
   async scheduled(_event, env) {

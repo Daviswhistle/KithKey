@@ -43,4 +43,35 @@ contract KithKeySafeContinuityTest is Test {
         assertFalse(safe.isOwner(originalOwner));
         assertFalse(module.active());
     }
+
+    function test_SafePingCancelsPendingClaim() public {
+        vm.warp(block.timestamp + 90 days);
+        vm.prank(recipient);
+        module.fileClaim();
+
+        vm.warp(block.timestamp + 5 days);
+        vm.prank(address(safe));
+        module.ping();
+
+        vm.warp(block.timestamp + 5 days);
+        vm.expectRevert(KithKeySafeContinuity.ClaimNotFiled.selector);
+        module.executeHandover();
+    }
+
+    function test_SafePauseAndUpdatePlan() public {
+        address newRecipient = address(0xD00D);
+        vm.prank(address(safe));
+        module.updatePlan(newRecipient, 180 days);
+        assertEq(module.recipient(), newRecipient);
+        assertEq(module.heartbeatInterval(), 180 days);
+
+        vm.prank(address(safe));
+        module.pause();
+        assertFalse(module.active());
+
+        vm.warp(block.timestamp + 200 days);
+        vm.expectRevert(KithKeySafeContinuity.PlanNotActive.selector);
+        vm.prank(newRecipient);
+        module.fileClaim();
+    }
 }

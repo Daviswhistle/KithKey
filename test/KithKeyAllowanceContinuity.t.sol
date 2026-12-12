@@ -4,6 +4,8 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {KithKeyAllowanceContinuity} from "../contracts/allowance/KithKeyAllowanceContinuity.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
+import {MockERC20NoReturn} from "./mocks/MockERC20NoReturn.sol";
+import {MockERC20Reentrant} from "./mocks/MockERC20Reentrant.sol";
 
 contract KithKeyAllowanceContinuityTest is Test {
     KithKeyAllowanceContinuity internal continuity;
@@ -122,5 +124,55 @@ contract KithKeyAllowanceContinuityTest is Test {
         vm.expectRevert(KithKeyAllowanceContinuity.NotRecipient.selector);
         vm.prank(relayer);
         continuity.fileClaim(owner);
+    }
+
+    function test_SupportsNonStandardNoReturnToken() public {
+        MockERC20NoReturn usdtLike = new MockERC20NoReturn();
+        usdtLike.mint(owner, 500e6);
+        vm.startPrank(owner);
+        usdtLike.approve(address(continuity), 500e6);
+        address[] memory toks = new address[](1);
+        toks[0] = address(usdtLike);
+        continuity.configurePlan(recipient, 10 days, toks);
+        vm.stopPrank();
+
+        vm.warp(block.timestamp + 10 days);
+        vm.prank(recipient);
+        continuity.fileClaim(owner);
+
+        vm.warp(block.timestamp + 7 days);
+        continuity.executeHandover(owner);
+        assertEq(usdtLike.balanceOf(recipient), 500e6);
+    }
+
+    function test_ReentrancyGuardBlocksNestedHandover() public {
+        MockERC20Reentrant evil = new MockERC20Reentrant();
+        evil.mint(owner, 100 ether);
+        evil.setAttack(address(continuity), owner);
+        vm.startPrank(owner);
+        evil.approve(address(continuity), 100 ether);
+        address[] memory toks = new address[](1);
+        toks[0] = address(evil);
+        continuity.configurePlan(recipient, 7 days, toks);
+        vm.stopPrank();
+
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(recipient);
+        continuity.fileClaim(owner);
+
+        vm.warp(block.timestamp + 7 days);
+        continuity.executeHandover(owner);
+        assertTrue(evil.reentered());
+        assertEq(evil.balanceOf(recipient), 100 ether);
+    }
+
+    function test_RevertWhenExceedingMaxTokens() public {
+        address[] memory tooMany = new address[](11);
+        for (uint256 i = 0; i < 11; ++i) {
+            tooMany[i] = address(uint160(0x1000 + i));
+        }
+        vm.expectRevert(KithKeyAllowanceContinuity.InvalidTokens.selector);
+        vm.prank(owner);
+        continuity.configurePlan(recipient, 30 days, tooMany);
     }
 }
